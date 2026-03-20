@@ -1,191 +1,20 @@
 "use client";
 
-import { useState, useCallback, useRef } from "react";
-
-interface UploadedFile {
-  file: File;
-  objectName: string;
-  status: "pending" | "uploading" | "done" | "error";
-}
+import { useContactForm } from "@/hooks/useContactForm";
 
 export default function ContactPage() {
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [message, setMessage] = useState("");
-  const [files, setFiles] = useState<UploadedFile[]>([]);
-  const filesRef = useRef<UploadedFile[]>([]);
-
-  const updateFiles = useCallback(
-    (updater: (prev: UploadedFile[]) => UploadedFile[]) => {
-      filesRef.current = updater(filesRef.current);
-      setFiles(filesRef.current);
-    },
-    [],
-  );
-
-  const [submitting, setSubmitting] = useState(false);
-  const [result, setResult] = useState<{
-    success: boolean;
-    message: string;
-  } | null>(null);
-
-  const uploadFile = async (file: File, index: number): Promise<void> => {
-    if (file.size > 10 * 1024 * 1024) {
-      updateFiles((prev) =>
-        prev.map((item, idx) =>
-          idx === index ? { ...item, status: "error" as const } : item,
-        ),
-      );
-      return;
-    }
-
-    updateFiles((prev) =>
-      prev.map((item, idx) =>
-        idx === index ? { ...item, status: "uploading" as const } : item,
-      ),
-    );
-
-    try {
-      // Step 1: Get signed URL
-      const urlRes = await fetch("/api/upload-url", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          fileName: file.name,
-          contentType: file.type,
-          fileSize: file.size,
-        }),
-      });
-
-      if (!urlRes.ok) {
-        const err = await urlRes.json();
-        throw new Error(err.error || "Failed to get upload URL");
-      }
-
-      const { signedUrl, objectName } = await urlRes.json();
-
-      // Step 2: Upload directly to GCS
-      const uploadRes = await fetch(signedUrl, {
-        method: "PUT",
-        headers: { "Content-Type": file.type },
-        body: file,
-      });
-
-      if (!uploadRes.ok) {
-        throw new Error("Failed to upload file to storage");
-      }
-
-      updateFiles((prev) =>
-        prev.map((item, idx) =>
-          idx === index
-            ? { ...item, objectName, status: "done" as const }
-            : item,
-        ),
-      );
-    } catch {
-      updateFiles((prev) =>
-        prev.map((item, idx) =>
-          idx === index ? { ...item, status: "error" as const } : item,
-        ),
-      );
-    }
-  };
-
-  const removeFile = useCallback(
-    (index: number) => {
-      updateFiles((prev) => prev.filter((_, i) => i !== index));
-    },
-    [updateFiles],
-  );
-
-  const handleFileChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const selected = e.target.files;
-      if (!selected) return;
-      const selectedArray = Array.from(selected);
-      const startIndex = filesRef.current.length;
-
-      const newFiles: UploadedFile[] = selectedArray.map((f) => ({
-        file: f,
-        objectName: "",
-        status: "pending" as const,
-      }));
-
-      updateFiles((prev) => [...prev, ...newFiles]);
-
-      // Kick off uploads (outside state updater to avoid React strict mode duplication)
-      selectedArray.forEach((f, i) => {
-        uploadFile(f, startIndex + i);
-      });
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
-  );
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSubmitting(true);
-    setResult(null);
-
-    try {
-      // Ensure all files have finished uploading
-      const hasIncomplete = files.some(
-        (f) => f.status === "uploading" || f.status === "pending",
-      );
-      if (hasIncomplete) {
-        setResult({
-          success: false,
-          message: "Please wait for all files to finish uploading.",
-        });
-        setSubmitting(false);
-        return;
-      }
-
-      const hasError = files.some((f) => f.status === "error");
-      if (hasError) {
-        setResult({
-          success: false,
-          message:
-            "Some files failed to upload. Please remove them and try again.",
-        });
-        setSubmitting(false);
-        return;
-      }
-
-      const uploadedNames = files.map((f) => f.objectName);
-
-      // Submit the contact form
-      const contactRes = await fetch("/api/contact", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name,
-          email,
-          message,
-          attachments: uploadedNames,
-        }),
-      });
-
-      const data = await contactRes.json();
-
-      if (!contactRes.ok) {
-        setResult({ success: false, message: data.error });
-      } else {
-        setResult({ success: true, message: data.message });
-        setName("");
-        setEmail("");
-        setMessage("");
-        updateFiles(() => []);
-      }
-    } catch (err) {
-      setResult({
-        success: false,
-        message: err instanceof Error ? err.message : "An error occurred",
-      });
-    } finally {
-      setSubmitting(false);
-    }
-  };
+  const {
+    name,
+    setName,
+    email,
+    setEmail,
+    message,
+    setMessage,
+    submitting,
+    result,
+    handleSubmit,
+    fileUpload,
+  } = useContactForm();
 
   return (
     <div className="flex flex-col flex-1 items-center bg-zinc-50 font-sans dark:bg-black">
@@ -278,7 +107,7 @@ export default function ContactPage() {
                 <input
                   type="file"
                   multiple
-                  onChange={handleFileChange}
+                  onChange={fileUpload.handleFileChange}
                   className="hidden"
                   accept=".png,.jpg,.jpeg,.gif,.webp,.pdf,.doc,.docx,.xls,.xlsx,.txt"
                 />
@@ -288,9 +117,9 @@ export default function ContactPage() {
               </span>
             </div>
 
-            {files.length > 0 && (
+            {fileUpload.files.length > 0 && (
               <ul className="mt-3 space-y-2">
-                {files.map((f, i) => (
+                {fileUpload.files.map((f, i) => (
                   <li
                     key={i}
                     className="flex items-center justify-between rounded-lg border border-zinc-200 px-3 py-2 text-sm dark:border-zinc-700"
@@ -320,7 +149,7 @@ export default function ContactPage() {
                     </div>
                     <button
                       type="button"
-                      onClick={() => removeFile(i)}
+                      onClick={() => fileUpload.removeFile(i)}
                       className="shrink-0 ml-2 text-zinc-400 hover:text-red-500"
                     >
                       ✕
