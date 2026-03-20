@@ -2,6 +2,29 @@ import { NextRequest, NextResponse } from "next/server";
 import { randomUUID } from "crypto";
 import { bucket, bucketName } from "@/lib/gcs";
 
+// ---------------------------------------------------------------------------
+// Simple in-memory sliding-window rate limiter (per IP)
+// WARN: This is not suitable for production use, consider using a shared store like Redis or a managed rate-limiting service.
+// ---------------------------------------------------------------------------
+const RATE_LIMIT_WINDOW_MS = 60 * 1000; // 1 minute
+const RATE_LIMIT_MAX_REQUESTS = 10; // max requests per window
+
+const requestLog = new Map<string, number[]>();
+
+function isRateLimited(ip: string): boolean {
+  const now = Date.now();
+  const timestamps = requestLog.get(ip) ?? [];
+  // Keep only timestamps within the current window
+  const recent = timestamps.filter((t) => now - t < RATE_LIMIT_WINDOW_MS);
+  requestLog.set(ip, recent);
+
+  if (recent.length >= RATE_LIMIT_MAX_REQUESTS) {
+    return true;
+  }
+  recent.push(now);
+  return false;
+}
+
 const ALLOWED_CONTENT_TYPES = [
   "image/png",
   "image/jpeg",
@@ -20,6 +43,17 @@ const URL_EXPIRATION_MS = 15 * 60 * 1000; // 15 minutes
 
 export async function POST(request: NextRequest) {
   try {
+    const ip =
+      request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
+      "unknown";
+
+    if (isRateLimited(ip)) {
+      return NextResponse.json(
+        { error: "Too many requests. Please try again later." },
+        { status: 429 }
+      );
+    }
+
     const body = await request.json();
     const { fileName, contentType, fileSize } = body as {
       fileName?: string;
