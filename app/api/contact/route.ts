@@ -1,4 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
+import sgMail from "@sendgrid/mail";
+
+const SENDGRID_API_KEY = process.env.SENDGRID_API_KEY;
+const NOTIFICATION_EMAIL_TO = process.env.NOTIFICATION_EMAIL_TO;
+const NOTIFICATION_EMAIL_FROM = process.env.NOTIFICATION_EMAIL_FROM;
+const GCS_BUCKET_NAME = process.env.GCS_BUCKET_NAME;
+
+if (!SENDGRID_API_KEY || !NOTIFICATION_EMAIL_TO || !NOTIFICATION_EMAIL_FROM || !GCS_BUCKET_NAME) {
+  throw new Error(
+    "Missing required environment variables: SENDGRID_API_KEY, NOTIFICATION_EMAIL_TO, NOTIFICATION_EMAIL_FROM, GCS_BUCKET_NAME",
+  );
+}
+
+sgMail.setApiKey(SENDGRID_API_KEY);
+
+// Re-declare as narrowed constants after the runtime guard
+const sendTo = NOTIFICATION_EMAIL_TO;
+const sendFrom = NOTIFICATION_EMAIL_FROM;
+const bucketName = GCS_BUCKET_NAME;
 
 interface ContactSubmission {
   name: string;
@@ -28,10 +47,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // In a production app, you would:
-    // - Store the submission in a database
-    // - Send a notification email
-    // - Queue for processing, etc.
     const submission: ContactSubmission = {
       name,
       email,
@@ -40,6 +55,32 @@ export async function POST(request: NextRequest) {
     };
 
     console.log("Contact form submission received:", submission);
+
+    // Send notification email via SendGrid
+    const attachmentLinks = (submission.attachments ?? [])
+      .map(
+        (obj) =>
+          `https://storage.googleapis.com/${bucketName}/${obj}`,
+      )
+      .join("\n");
+
+    await sgMail.send({
+      to: sendTo,
+      from: sendFrom,
+      replyTo: email,
+      subject: `[Contact Form] New inquiry from ${name}`,
+      text: [
+        `Name: ${name}`,
+        `Email: ${email}`,
+        ``,
+        `Message:`,
+        message,
+        ``,
+        ...(attachmentLinks
+          ? [`Attachments:`, attachmentLinks]
+          : []),
+      ].join("\n"),
+    });
 
     return NextResponse.json({
       success: true,
