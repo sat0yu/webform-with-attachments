@@ -68,6 +68,11 @@ variable "notification_email_from" {
   type        = string
 }
 
+variable "viewer_domain" {
+  description = "Google Workspace domain allowed to download uploaded files"
+  type        = string
+}
+
 provider "google" {
   project = var.project_id
   region  = var.region
@@ -119,6 +124,13 @@ resource "google_storage_bucket_iam_member" "object_admin" {
   bucket = google_storage_bucket.attachments.name
   role   = "roles/storage.objectAdmin"
   member = "serviceAccount:${google_service_account.form_uploader.email}"
+}
+
+# Allow @<viewer_domain> users to view/download uploaded files
+resource "google_storage_bucket_iam_member" "domain_viewer" {
+  bucket = google_storage_bucket.attachments.name
+  role   = "roles/storage.objectViewer"
+  member = "domain:${var.viewer_domain}"
 }
 
 # Allow the SA to sign blobs (required for generating Signed URLs)

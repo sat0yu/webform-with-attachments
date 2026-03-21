@@ -60,7 +60,7 @@ export async function POST(request: NextRequest) {
     const attachmentLinks = (submission.attachments ?? [])
       .map(
         (obj) =>
-          `https://storage.googleapis.com/${bucketName}/${obj}`,
+          `https://storage.cloud.google.com/${bucketName}/${obj}`,
       )
       .join("\n");
 
